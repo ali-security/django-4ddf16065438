@@ -1536,6 +1536,64 @@ class MiscTests(SimpleTestCase):
         with self.assertRaises(LookupError):
             g('xy-zz')
 
+    def test_get_supported_language_variant_strict_long_lang_code_not_cached(self):
+        g = trans_real.get_supported_language_variant
+        g_cached = trans_real._get_supported_language_variant
+        self.addCleanup(g_cached.cache_clear)
+
+        for lang_code in (
+            'e' * 501,
+            'en-' * 167,  # Length 501 which is LANGUAGE_CODE_MAX_LENGTH + 1.
+            'en-' * 30000,
+        ):
+            g_cached.cache_clear()
+            with self.subTest(length=len(lang_code)):
+                with self.assertRaises(LookupError):
+                    g(lang_code, strict=True)
+
+                cache_info = g_cached.cache_info()
+                self.assertEqual(cache_info.currsize, 0)
+                self.assertEqual(cache_info.misses, 0)
+
+    def test_get_supported_language_variant_truncated_cache_key(self):
+        g = trans_real.get_supported_language_variant
+        g_cached = trans_real._get_supported_language_variant
+        self.addCleanup(g_cached.cache_clear)
+        g_cached.cache_clear()
+
+        long_code = 'en-' * 167  # Length 501.
+        truncated_code = 'en-' * 165 + 'en'  # Length 497.
+        catastrophic_long_code = 'en-' * 3000
+
+        for hits, code in enumerate(
+            [long_code, truncated_code, catastrophic_long_code]
+        ):
+            with self.subTest(code_length=len(code)):
+                self.assertEqual(g(code), 'en')
+                cache_info = g_cached.cache_info()
+                self.assertEqual(cache_info.currsize, 1)
+                self.assertEqual(cache_info.hits, hits)
+                self.assertEqual(cache_info.misses, 1)
+
+    @override_settings(
+        LANGUAGE_CODE='en',
+        LANGUAGES=[('en', 'English'), ('de', 'German')],
+    )
+    def test_get_language_from_request_long_lang_code_not_cached(self):
+        g_cached = trans_real._get_supported_language_variant
+        self.addCleanup(g_cached.cache_clear)
+        g_cached.cache_clear()
+
+        for i in range(10):
+            for lang_code in ('x' * 600 + str(i), 'de-' + 'x' * 600 + str(i)):
+                with self.subTest(i=i, length=len(lang_code)):
+                    r = self.rf.get('/')
+                    r.COOKIES = {settings.LANGUAGE_COOKIE_NAME: lang_code}
+                    trans_real.get_language_from_request(r)
+        # Distinct over-length codes from the request aren't retained as cache
+        # keys; only the short 'de' and 'en' lookups are cached.
+        self.assertEqual(g_cached.cache_info().currsize, 2)
+
     def test_get_supported_language_variant_null(self):
         g = trans_null.get_supported_language_variant
         self.assertEqual(g(settings.LANGUAGE_CODE), settings.LANGUAGE_CODE)
