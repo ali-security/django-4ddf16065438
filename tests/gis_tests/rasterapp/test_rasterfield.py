@@ -1,19 +1,22 @@
 import json
+from pathlib import Path
 from unittest import mock
 
 from django.contrib.gis.db.models.fields import BaseSpatialField
 from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.db.models.lookups import DistanceLookupBase, GISLookup
-from django.contrib.gis.gdal import GDALRaster
+from django.contrib.gis.gdal import GDALException, GDALRaster
 from django.contrib.gis.geos import GEOSGeometry
 from django.contrib.gis.measure import D
 from django.contrib.gis.shortcuts import numpy
 from django.db import connection
 from django.db.models import F, Func, Q
-from django.test import TransactionTestCase, skipUnlessDBFeature
+from django.forms import modelform_factory
+from django.test import SimpleTestCase, TransactionTestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 
 from ..data.rasters.textrasters import JSON_RASTER
+from ..test_data import TEST_DATA
 from .models import RasterModel, RasterRelatedModel
 
 
@@ -46,6 +49,53 @@ class RasterFieldTest(TransactionTestCase):
         r = RasterModel.objects.create(rast=None)
         r.refresh_from_db()
         self.assertIsNone(r.rast)
+
+    def test_dict_assignment_rejects_non_memory_drivers(self):
+        rast = json.loads(JSON_RASTER)
+        path = Path(TEST_DATA) / 'rasters' / 'new_raster.tif'
+
+        # The default MEM driver is fine.
+        rast['name'] = str(path)
+        r = RasterModel(rast=rast)
+        r.rast
+
+        # Other drivers are not.
+        rast['driver'] = 'tif'
+        r = RasterModel(rast=rast)
+        msg = (
+            "Only in-memory (MEM) data definitions can be assigned to "
+            "RasterField (got: 'tif'). Wrap the definition in GDALRaster() to "
+            "use another driver."
+        )
+        with self.assertRaisesMessage(GDALException, msg):
+            r.rast
+        # Explicitly wrap in GDALRaster instead.
+        self.addCleanup(path.unlink)
+        r = RasterModel(rast=GDALRaster(rast))
+        self.assertIs(path.exists(), True)
+
+        # No exception for virtual filepaths: some drivers still write to disk.
+        rast['name'] = '/vsimem/raster.tif'
+        r = RasterModel(rast=rast)
+        with self.assertRaisesMessage(GDALException, msg):
+            r.rast
+
+    def test_json_assignment_rejects_non_memory_drivers(self):
+        rast = json.loads(JSON_RASTER)
+        path = Path(TEST_DATA) / 'rasters' / 'new_raster_json.tif'
+        rast['driver'] = 'GTiff'
+        rast['name'] = str(path)
+        msg = (
+            "Only in-memory (MEM) data definitions can be assigned to "
+            "RasterField (got: 'GTiff'). Wrap the definition in GDALRaster() "
+            "to use another driver."
+        )
+        # JSON strings are rejected like dicts, and saving is refused before
+        # any file is written.
+        with self.assertRaisesMessage(GDALException, msg):
+            RasterModel.objects.create(rast=json.dumps(rast))
+        self.assertIs(path.exists(), False)
+        self.assertEqual(RasterModel.objects.count(), 1)
 
     def test_access_band_data_directly_from_queryset(self):
         RasterModel.objects.create(rast=JSON_RASTER)
@@ -394,3 +444,11 @@ class RasterFieldTest(TransactionTestCase):
         # It's easier to check the indexes in the generated SQL than to write
         # tests that cover all index combinations.
         self.assertRegex(queries[-1]['sql'], r'WHERE ST_Contains\([^)]*, 1, [^)]*, 1\)')
+
+
+class RasterFieldFormTest(SimpleTestCase):
+    def test_raster_field_defaults_editable_false(self):
+        RasterModelForm = modelform_factory(RasterModel, fields='__all__')
+        self.assertNotIn('rast', RasterModelForm.base_fields)
+        # Defined with editable=True, should implement validation.
+        self.assertIn('rastprojected', RasterModelForm.base_fields)

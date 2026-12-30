@@ -1,7 +1,7 @@
 import copy
 from unittest import mock
 
-from django.contrib.gis.db.models import GeometryField
+from django.contrib.gis.db.models import GeometryField, RasterField
 from django.contrib.gis.db.models.fields import BaseSpatialField
 from django.contrib.gis.db.models.sql import AreaField, DistanceField
 from django.test import SimpleTestCase
@@ -69,3 +69,16 @@ class GeometryFieldTests(SimpleTestCase):
         with mock.patch('django.contrib.gis.db.models.fields.MAX_GEOM_COLLECTIONS', 5):
             with self.assertRaisesMessage(ValueError, msg):
                 field.get_prep_value(geom)
+
+
+class RasterFieldTests(SimpleTestCase):
+    def test_deconstruct_editable(self):
+        field = RasterField()
+        *_, kwargs = field.deconstruct()
+        self.assertNotIn('editable', kwargs)
+        field = RasterField(editable=False)
+        *_, kwargs = field.deconstruct()
+        self.assertNotIn('editable', kwargs)
+        field = RasterField(editable=True)
+        *_, kwargs = field.deconstruct()
+        self.assertIs(kwargs['editable'], True)
