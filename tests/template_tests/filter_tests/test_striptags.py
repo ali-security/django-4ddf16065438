@@ -1,3 +1,4 @@
+from django.core.exceptions import SuspiciousOperation
 from django.template.defaultfilters import striptags
 from django.test import SimpleTestCase
 from django.utils.functional import lazystr
@@ -47,3 +48,7 @@ class FunctionTests(SimpleTestCase):
             striptags(lazystr('some <b>html</b> with <script>alert("Hello")</script> disallowed <img /> tags')),
             'some html with alert("Hello") disallowed  tags',
         )
+
+    def test_strip_large_open_tags(self):
+        with self.assertRaises(SuspiciousOperation):
+            striptags('>' + '<a' * 501)

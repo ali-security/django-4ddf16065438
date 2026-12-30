@@ -8,6 +8,7 @@ from urllib.parse import (
     parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit,
 )
 
+from django.core.exceptions import SuspiciousOperation
 from django.utils.encoding import punycode
 from django.utils.functional import Promise, keep_lazy, keep_lazy_text
 from django.utils.http import RFC3986_GENDELIMS, RFC3986_SUBDELIMS
@@ -28,6 +29,11 @@ simple_url_2_re = _lazy_re_compile(
     r'^www\.|^(?!http)\w[^@]+\.(com|edu|gov|int|mil|net|org)($|/.*)$',
     re.IGNORECASE
 )
+
+MAX_STRIP_TAGS_DEPTH = 50
+
+# HTML tag that opens but has no closing ">" after 1k+ chars.
+long_open_tag_without_closing_re = _lazy_re_compile(r'<[a-zA-Z][^>]{1000,}')
 
 
 @keep_lazy(str, SafeString)
@@ -182,6 +188,9 @@ def strip_tags(value):
     # Note: in typical case this loop executes _strip_once once. Loop condition
     # is redundant, but helps to reduce number of executions of _strip_once.
     value = str(value)
+    for long_open_tag in long_open_tag_without_closing_re.finditer(value):
+        if long_open_tag.group().count('<') >= MAX_STRIP_TAGS_DEPTH:
+            raise SuspiciousOperation
     while '<' in value and '>' in value:
         new_value = _strip_once(value)
         if value.count('<') == new_value.count('<'):
