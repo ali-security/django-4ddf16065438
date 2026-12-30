@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import tempfile
 from io import StringIO
@@ -12,12 +13,14 @@ from django.contrib.gis.geos import (
     GeometryCollection, GEOSGeometry, LinearRing, LineString, MultiLineString,
     MultiPoint, MultiPolygon, Point, Polygon, fromstr,
 )
+from django.core.exceptions import SuspiciousOperation
 from django.core.management import call_command
 from django.db import DatabaseError, NotSupportedError, connection
 from django.db.models import F, OuterRef, Subquery
 from django.test import SimpleTestCase, TestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 
+from ..data.invalid.external_crs import EXTERNAL_CRS_FIXTURES
 from ..data.rasters.textrasters import JSON_RASTER
 from ..utils import skipUnlessGISLookup
 from .models import (
@@ -669,6 +672,19 @@ class GeoLookupTest(TestCase):
         msg = 'WKT contains too many possible GeometryCollections.'
         with self.assertRaisesMessage(ValueError, msg):
             GeometryCollectionModel.objects.filter(geom=geom)
+
+
+class GeoLookupUnsafeTests(TestCase):
+    def test_lookup_rejects_external_crs(self):
+        msg = 'GeoJSON input specified an external CRS.'
+        gis_logger = logging.getLogger('django.contrib.gis')
+        for name, payload in EXTERNAL_CRS_FIXTURES.items():
+            with self.subTest(fixture=name):
+                with mock.patch.object(gis_logger, 'handle') as log_handle:
+                    with self.assertRaisesMessage(SuspiciousOperation, msg):
+                        State.objects.filter(poly__intersects=payload)
+                # GDAL does not log a failed network request.
+                self.assertEqual(log_handle.call_args_list, [])
 
 
 class GeoQuerySetTest(TestCase):
