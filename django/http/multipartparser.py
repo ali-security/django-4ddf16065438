@@ -21,6 +21,7 @@ from django.core.files.uploadhandler import (
 )
 from django.utils.datastructures import MultiValueDict
 from django.utils.encoding import force_str
+from django.utils.regex_helper import _lazy_re_compile
 
 __all__ = ('MultiPartParser', 'MultiPartParserError', 'InputStreamExhausted')
 
@@ -742,16 +743,23 @@ def parse_header(line):
     return key, pdict
 
 
+_header_params_delimiter_re = _lazy_re_compile(rb'[;"]')
+
+
 def _parse_header_params(s):
     plist = []
-    while s[:1] == b';':
-        s = s[1:]
-        end = s.find(b';')
-        while end > 0 and s.count(b'"', 0, end) % 2:
-            end = s.find(b';', end + 1)
-        if end < 0:
-            end = len(s)
-        f = s[:end]
-        plist.append(f.strip())
-        s = s[end:]
+    if s[:1] != b';':
+        return plist
+    # Split on the ';' that aren't inside a quoted string in a single pass.
+    # Recounting the quotes before each ';' would make parsing a quoted value
+    # containing many ';' quadratic.
+    start = 1
+    quoted = False
+    for match in _header_params_delimiter_re.finditer(s, 1):
+        if match.group() == b'"':
+            quoted = not quoted
+        elif not quoted:
+            plist.append(s[start:match.start()].strip())
+            start = match.end()
+    plist.append(s[start:].strip())
     return plist

@@ -86,6 +86,41 @@ class RequestsTests(SimpleTestCase):
         self.assertEqual(request.content_type, 'text/html')
         self.assertEqual(request.content_params, {'charset': 'utf8'})
 
+    def test_wsgirequest_content_type_many_separators_in_quoted_value(self):
+        # A quoted value containing many semicolons is a single parameter, and
+        # trailing unquoted parameters are still parsed.
+        value = ';' * 5000
+        request = WSGIRequest({
+            'PATH_INFO': 'bogus',
+            'REQUEST_METHOD': 'bogus',
+            'CONTENT_TYPE': 'text/plain; charset="%s"; size=1' % value,
+            'wsgi.input': BytesIO(b''),
+        })
+        self.assertEqual(request.content_type, 'text/plain')
+        self.assertEqual(request.content_params, {'charset': value, 'size': '1'})
+
+    def test_wsgirequest_content_type_quoted_values(self):
+        tests = [
+            ('text/plain; a="x;y"; b=1', 'text/plain', {'a': 'x;y', 'b': '1'}),
+            # A backslash-escaped quote doesn't end the quoted value.
+            ('text/plain; a="x\\";y"; b=1', 'text/plain', {'a': 'x";y', 'b': '1'}),
+            ('Text/Plain; A="x\\\\"; b=1', 'Text/Plain', {'a': '"x\\\\"; b=1'}),
+            # An unterminated quoted value extends to the end of the header.
+            ('text/plain; a="x; b=1', 'text/plain', {'a': '"x; b=1'}),
+            ('text/plain;; a=1;', 'text/plain', {'a': '1'}),
+            ('', '', {}),
+        ]
+        for content_type, expected_type, expected_params in tests:
+            with self.subTest(content_type=content_type):
+                request = WSGIRequest({
+                    'PATH_INFO': 'bogus',
+                    'REQUEST_METHOD': 'bogus',
+                    'CONTENT_TYPE': content_type,
+                    'wsgi.input': BytesIO(b''),
+                })
+                self.assertEqual(request.content_type, expected_type)
+                self.assertEqual(request.content_params, expected_params)
+
     def test_wsgirequest_with_script_name(self):
         """
         The request's path is correctly assembled, regardless of whether or

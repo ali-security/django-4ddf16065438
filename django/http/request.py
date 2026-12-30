@@ -1,4 +1,3 @@
-import cgi
 import codecs
 import copy
 import warnings
@@ -40,6 +39,7 @@ if (
 
 RAISE_ERROR = object()
 host_validation_re = _lazy_re_compile(r"^([a-z0-9.-]+|\[[a-f0-9]*:[a-f0-9\.:]+\])(:\d+)?$")
+_header_params_delimiter_re = _lazy_re_compile(r'[;"]')
 
 
 class UnreadablePostError(OSError):
@@ -102,7 +102,7 @@ class HttpRequest:
 
     def _set_content_type_params(self, meta):
         """Set content_type, content_params, and encoding."""
-        self.content_type, self.content_params = cgi.parse_header(meta.get('CONTENT_TYPE', ''))
+        self.content_type, self.content_params = _parse_content_type_header(meta.get('CONTENT_TYPE', ''))
         if 'charset' in self.content_params:
             try:
                 codecs.lookup(self.content_params['charset'])
@@ -696,3 +696,40 @@ def validate_host(host, allowed_hosts):
 
 def parse_accept_header(header):
     return [MediaType(token) for token in header.split(',') if token.strip()]
+
+
+def _parse_content_type_header(line):
+    """
+    Parse a Content-Type like header into the main value and a dictionary of
+    parameters, like cgi.parse_header() does.
+
+    The parameters are split on the ';' that aren't inside a quoted string in
+    a single pass, so that a quoted value containing many ';' doesn't make
+    parsing quadratic.
+    """
+    s = ';' + line
+    parts = []
+    start = 1
+    quoted = False
+    for match in _header_params_delimiter_re.finditer(s, 1):
+        pos = match.start()
+        if match.group() == '"':
+            # A backslash-escaped quote doesn't start or end a quoted string.
+            if s[pos - 1] != '\\':
+                quoted = not quoted
+        elif not quoted:
+            parts.append(s[start:pos].strip())
+            start = match.end()
+    parts.append(s[start:].strip())
+    key = parts.pop(0)
+    pdict = {}
+    for p in parts:
+        i = p.find('=')
+        if i >= 0:
+            name = p[:i].strip().lower()
+            value = p[i + 1:].strip()
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+                value = value.replace('\\\\', '\\').replace('\\"', '"')
+            pdict[name] = value
+    return key, pdict

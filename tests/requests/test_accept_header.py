@@ -99,3 +99,15 @@ class AcceptHeaderTests(TestCase):
         self.assertIs(request.accepts('application/xhtml+xml'), True)
         self.assertIs(request.accepts('application/xml'), True)
         self.assertIs(request.accepts('application/json'), False)
+
+    def test_many_separators_in_quoted_param(self):
+        value = ';' * 5000
+        request = HttpRequest()
+        request.META['HTTP_ACCEPT'] = 'text/html; a="%s"; q=0.9, application/xml' % value
+        self.assertEqual(
+            [accepted_type.params for accepted_type in request.accepted_types],
+            [{'a': value.encode(), 'q': b'0.9'}, {}],
+        )
+        self.assertIs(request.accepts('text/html'), True)
+        self.assertIs(request.accepts('application/xml'), True)
+        self.assertIs(request.accepts('application/json'), False)

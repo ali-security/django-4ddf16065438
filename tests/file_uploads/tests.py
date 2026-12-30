@@ -803,3 +803,20 @@ class MultiParserTests(SimpleTestCase):
         for raw_line, expected_title in test_data:
             parsed = parse_header(raw_line)
             self.assertEqual(parsed[1]['title'], expected_title)
+
+    def test_many_separators_in_quoted_value(self):
+        # A quoted value containing many semicolons is a single parameter, and
+        # trailing unquoted parameters are still parsed.
+        value = b';' * 5000
+        header = b'attachment; filename="' + value + b'"; size=1'
+        self.assertEqual(
+            parse_header(header),
+            ('attachment', {'filename': value, 'size': b'1'}),
+        )
+
+    def test_unterminated_quoted_value(self):
+        # An unterminated quoted value extends to the end of the header.
+        self.assertEqual(
+            parse_header(b'form-data; name="a;b"; filename="c; size=1'),
+            ('form-data', {'name': b'a;b', 'filename': b'"c; size=1'}),
+        )
