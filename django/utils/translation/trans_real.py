@@ -35,6 +35,13 @@ CONTEXT_SEPARATOR = "\x04"
 # About 10x longer than the longest value shown on MDN’s Accept-Language page.
 ACCEPT_LANGUAGE_HEADER_MAX_LENGTH = 500
 
+# Maximum length of a language code that will be processed, to prevent possible
+# denial of service or memory exhaustion attacks. Language codes are taken from
+# the Accept-Language header, the language cookie, the URL path prefix, or the
+# set_language() view. 500 is about 10x the longest value shown on MDN's
+# Accept-Language page.
+LANGUAGE_CODE_MAX_LENGTH = 500
+
 # Format of Accept-Language header values. From RFC 2616, section 14.4 and 3.9
 # and RFC 3066, section 2.1
 accept_language_re = _lazy_re_compile(r'''
@@ -58,7 +65,7 @@ def reset_cache(**kwargs):
     languages should no longer be accepted.
     """
     if kwargs['setting'] in ('LANGUAGES', 'LANGUAGE_CODE'):
-        check_for_language.cache_clear()
+        translation_catalog_exists.cache_clear()
         get_languages.cache_clear()
         get_supported_language_variant.cache_clear()
 
@@ -437,19 +444,29 @@ def all_locale_paths():
     return [globalpath, *settings.LOCALE_PATHS, *app_paths]
 
 
-@functools.lru_cache(maxsize=1000)
 def check_for_language(lang_code):
     """
     Check whether there is a global language file for the given language
     code. This is used to decide whether a user-provided language is
     available.
 
-    lru_cache should have a maxsize to prevent from memory exhaustion attacks,
-    as the provided language codes are taken from the HTTP request. See also
+    Reject over-length codes before the cached lookup so that oversized,
+    attacker-controlled values are not retained as cache keys.
+    """
+    if lang_code is None or len(lang_code) > LANGUAGE_CODE_MAX_LENGTH:
+        return False
+    return translation_catalog_exists(lang_code)
+
+
+@functools.lru_cache(maxsize=1000)
+def translation_catalog_exists(lang_code):
+    """Return whether a translation catalog exists for the given language code.
+
+    lru_cache should have a maxsize to prevent memory exhaustion attacks. See:
     <https://www.djangoproject.com/weblog/2007/oct/26/security-fix/>.
     """
     # First, a quick check to make sure lang_code is well-formed (#21458)
-    if lang_code is None or not language_code_re.search(lang_code):
+    if not language_code_re.search(lang_code):
         return False
     return any(
         gettext_module.find('django', path, [to_locale(lang_code)]) is not None
