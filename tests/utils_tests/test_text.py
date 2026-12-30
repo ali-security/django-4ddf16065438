@@ -307,6 +307,25 @@ class TestUtilsText(SimpleTestCase):
         with self.assertRaisesMessage(SuspiciousFileOperation, msg):
             text.get_valid_filename('$.$.$')
 
+    def test_trim_value(self):
+        tests = [
+            # Strings within the limit are returned unchanged.
+            (('',), ('', '')),
+            (('abc',), ('abc', '')),
+            (('x' * 4096,), ('x' * 4096, '')),
+            (('abc', 3), ('abc', '')),
+            # Strings over the limit are trimmed.
+            (('x' * 4097,), ('x' * 4096, '… <trimmed 1 chars out of 4097>')),
+            (('abcdef', 2), ('ab', '… <trimmed 4 chars out of 6>')),
+            # Non-string values are returned unchanged.
+            ((None,), (None, '')),
+            ((12345, 2), (12345, '')),
+            ((b'x' * 5000,), (b'x' * 5000, '')),
+        ]
+        for args, expected in tests:
+            with self.subTest(args=args):
+                self.assertEqual(text.trim_value(*args), expected)
+
     def test_compress_sequence(self):
         data = [{'key': i} for i in range(10)]
         seq = list(json.JSONEncoder().iterencode(data))

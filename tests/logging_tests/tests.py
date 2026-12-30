@@ -15,7 +15,7 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.test.utils import LoggingCaptureMixin
 from django.utils.log import (
     DEFAULT_LOGGING, AdminEmailHandler, CallbackFilter, RequireDebugFalse,
-    RequireDebugTrue, ServerFormatter, log_response,
+    RequireDebugTrue, ServerFormatter, log_message, log_response,
 )
 from django.views.debug import ExceptionReporter
 
@@ -689,3 +689,84 @@ class LogResponseRealLoggerTests(LoggingAssertionMixin, SimpleTestCase):
                     self.assertIsNone(record.request)
                     # Log record is always a single line.
                     self.assertEqual(len(record.getMessage().splitlines()), 1)
+
+
+class LogMessageTests(SimpleTestCase):
+
+    def test_unicode_escape_escaping(self):
+        test_cases = [
+            # Control characters.
+            ('line\nbreak', 'line\\nbreak'),
+            ('carriage\rreturn', 'carriage\\rreturn'),
+            ('tab\tseparated', 'tab\\tseparated'),
+            # Slashes.
+            ('slash\\test', 'slash\\\\test'),
+            # Emojis and non-Latin alphabets.
+            ('map 🗺️', 'map \\U0001f5fa\\ufe0f'),
+            ('你好', '\\u4f60\\u597d'),
+            # ANSI escape sequences.
+            ('escape\x1b[31mred\x1b[0m', 'escape\\x1b[31mred\\x1b[0m'),
+            (
+                '/\r\n\r\n1984-04-22 INFO    Listening on 0.0.0.0:8080\r\n\r\n',
+                '/\\r\\n\\r\\n1984-04-22 INFO    Listening on 0.0.0.0:8080\\r\\n\\r\\n',
+            ),
+            # Plain safe input.
+            ('normal-path', 'normal-path'),
+            # Non strings.
+            (0, '0'),
+            ([1, 2, 3], '[1, 2, 3]'),
+            ({'test': '🙂'}, "{'test': '🙂'}"),
+        ]
+        logger = logging.getLogger('django.request')
+        msg = 'Test message: %s'
+        for case, expected in test_cases:
+            with self.subTest(case=case):
+                with self.assertLogs('django.request', level='ERROR') as cm:
+                    log_message(logger, msg, case, level='error')
+                self.assertEqual(len(cm.records), 1)
+                record = cm.records[0]
+                self.assertEqual(record.getMessage(), msg % expected)
+                self.assertEqual(record.levelno, logging.ERROR)
+                self.assertIsNone(record.request)
+                self.assertFalse(hasattr(record, 'status_code'))
+                # Log record is always a single line.
+                self.assertEqual(len(record.getMessage().splitlines()), 1)
+
+    def test_level(self):
+        logger = logging.getLogger('django.request')
+        test_cases = [
+            ({}, logging.INFO),
+            ({'level': 'debug'}, logging.DEBUG),
+            ({'status_code': 200}, logging.INFO),
+            ({'status_code': 404}, logging.WARNING),
+            ({'status_code': 500}, logging.ERROR),
+            ({'status_code': 500, 'level': 'info'}, logging.INFO),
+        ]
+        for kwargs, levelno in test_cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertLogs('django.request', level='DEBUG') as cm:
+                    log_message(logger, 'Message', **kwargs)
+                self.assertEqual(len(cm.records), 1)
+                record = cm.records[0]
+                self.assertEqual(record.levelno, levelno)
+                if 'status_code' in kwargs:
+                    self.assertEqual(record.status_code, kwargs['status_code'])
+
+    def test_extra_request_and_exception(self):
+        logger = logging.getLogger('django.request')
+        request = RequestFactory().get('/')
+        try:
+            raise ValueError('Oops')
+        except ValueError as e:
+            exception = e
+        with self.assertLogs('django.request', level='ERROR') as cm:
+            log_message(
+                logger, 'Message %s', 'arg\n', level='error', request=request,
+                exception=exception, custom='value',
+            )
+        record = cm.records[0]
+        self.assertEqual(record.getMessage(), 'Message arg\\n')
+        self.assertIs(record.request, request)
+        self.assertEqual(record.custom, 'value')
+        self.assertIsNotNone(record.exc_info)
+        self.assertEqual(record.exc_info[0], ValueError)
