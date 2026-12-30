@@ -72,7 +72,7 @@ class SystemChecksTestCase(SimpleTestCase):
     def test_checks_are_performed(self):
         admin.site.register(Song, MyAdmin)
         try:
-            errors = checks.run_checks()
+            errors = checks.run_checks(tags=[checks.Tags.admin])
             expected = ['error!']
             self.assertEqual(errors, expected)
         finally:
@@ -249,7 +249,7 @@ class SystemChecksTestCase(SimpleTestCase):
         custom_site = CustomAdminSite()
         custom_site.register(Song, MyAdmin)
         try:
-            errors = checks.run_checks()
+            errors = checks.run_checks(tags=[checks.Tags.admin])
             expected = ['error!']
             self.assertEqual(errors, expected)
         finally:

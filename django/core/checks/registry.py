@@ -13,6 +13,7 @@ class Tags:
     caches = 'caches'
     compatibility = 'compatibility'
     database = 'database'
+    gis = 'gis'
     models = 'models'
     security = 'security'
     signals = 'signals'
